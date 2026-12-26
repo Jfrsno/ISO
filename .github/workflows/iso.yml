@@ -19,7 +19,7 @@ jobs:
             cd /tmp/iso
             lb config --distribution trixie --architectures amd64 --archive-areas "main contrib non-free-firmware" --binary-images iso-hybrid --bootappend-live "boot=live components locales=en_US.UTF-8 keyboard-layouts=br timezone=America/Sao_Paulo"
             mkdir -p config/package-lists
-            echo "kde-plasma-desktop sddm plasma-nm locales nftables" > config/package-lists/desktop.list.chroot
+            echo "kde-plasma-desktop sddm plasma-nm locales nftables calamares calamares-settings-debian firefox-esr python3-pyside6.qtwidgets okular xournalpp qalculate-qt git gcc" > config/package-lists/desktop.list.chroot
           mkdir -p config/includes.chroot/etc config/hooks/normal
           cat > config/includes.chroot/etc/nftables.conf <<"EOF"
           #!/usr/sbin/nft -f
@@ -47,7 +47,245 @@ jobs:
           systemctl enable nftables.service
           EOF
           chmod +x config/hooks/normal/0100-firewall.hook.chroot
-            lb build
+          mkdir -p config/includes.chroot/usr/local/bin config/includes.chroot/usr/local/sbin config/includes.chroot/usr/local/share/foco config/includes.chroot/usr/share/applications config/includes.chroot/etc/xdg
+          cat > config/includes.chroot/etc/xdg/kdeglobals <<"EOF"
+          [KDE]
+          LookAndFeelPackage=org.kde.breezedark.desktop
+          EOF
+          cat > config/includes.chroot/usr/local/bin/central-estudos <<"EOF"
+          #!/usr/bin/python3
+          import os, sqlite3, sys, time
+          from PySide6.QtCore import QTimer, Qt
+          from PySide6.QtWidgets import *
+
+          folder = os.path.expanduser("~/.local/share/central-estudos")
+          os.makedirs(folder, exist_ok=True)
+          db = sqlite3.connect(folder + "/study.db")
+          db.execute("CREATE TABLE IF NOT EXISTS sessions (day TEXT, subject TEXT, seconds INTEGER)")
+          db.execute("CREATE TABLE IF NOT EXISTS tasks (name TEXT)")
+          db.execute("CREATE TABLE IF NOT EXISTS goal (minutes INTEGER)")
+
+          class App(QWidget):
+              def __init__(self):
+                  super().__init__()
+                  self.setWindowTitle("Study Center")
+                  self.resize(360, 360)
+                  self.subject = QComboBox()
+                  self.subject.setEditable(True)
+                  self.subject.addItems(["Math", "Natural Sciences", "Humanities", "Languages", "Essay", "English", "Programming"])
+                  self.minutes = QSpinBox()
+                  self.minutes.setRange(1, 120)
+                  self.minutes.setValue(25)
+                  self.minutes.setSuffix(" min")
+                  self.clock = QLabel("25:00", alignment=Qt.AlignCenter)
+                  self.clock.setStyleSheet("font-size: 56px")
+                  self.button = QPushButton("Start")
+                  self.total = QLabel()
+                  tabs = QTabWidget()
+                  QVBoxLayout(self).addWidget(tabs)
+                  page = QWidget()
+                  box = QVBoxLayout(page)
+                  tabs.addTab(page, "Timer")
+                  tasks = QWidget()
+                  t = QVBoxLayout(tasks)
+                  self.entry = QLineEdit(placeholderText="New task, then press Enter")
+                  self.tasks = QListWidget()
+                  t.addWidget(self.entry)
+                  t.addWidget(self.tasks)
+                  t.addWidget(QLabel("Double-click a task to finish it"))
+                  tabs.addTab(tasks, "Tasks")
+                  self.history = QLabel(alignment=Qt.AlignTop)
+                  tabs.addTab(self.history, "Last 7 days")
+                  self.goal = QSpinBox()
+                  self.goal.setRange(10, 720)
+                  self.goal.setPrefix("Daily goal: ")
+                  self.goal.setSuffix(" min")
+                  row = db.execute("SELECT minutes FROM goal").fetchone()
+                  self.goal.setValue(row[0] if row else 120)
+                  self.goal.valueChanged.connect(self.save_goal)
+                  self.bar = QProgressBar()
+                  box.addWidget(self.goal)
+                  box.addWidget(self.bar)
+                  self.entry.returnPressed.connect(self.add_task)
+                  self.tasks.itemDoubleClicked.connect(self.done_task)
+                  self.load_tasks()
+                  for w in (self.subject, self.minutes, self.clock, self.button, self.total):
+                      box.addWidget(w)
+                  self.timer = QTimer(self)
+                  self.timer.timeout.connect(self.tick)
+                  self.button.clicked.connect(self.toggle)
+                  self.minutes.valueChanged.connect(lambda v: self.clock.setText(f"{v:02}:00"))
+                  self.report()
+
+              def save_goal(self, value):
+                  db.execute("DELETE FROM goal")
+                  db.execute("INSERT INTO goal VALUES (?)", (value,))
+                  db.commit()
+                  self.report()
+
+              def add_task(self):
+                  if self.entry.text().strip():
+                      db.execute("INSERT INTO tasks VALUES (?)", (self.entry.text().strip(),))
+                      db.commit()
+                      self.entry.clear()
+                      self.load_tasks()
+
+              def done_task(self, item):
+                  db.execute("DELETE FROM tasks WHERE rowid = ?", (item.data(Qt.UserRole),))
+                  db.commit()
+                  self.load_tasks()
+
+              def load_tasks(self):
+                  self.tasks.clear()
+                  for rowid, name in db.execute("SELECT rowid, name FROM tasks"):
+                      item = QListWidgetItem(name)
+                      item.setData(Qt.UserRole, rowid)
+                      self.tasks.addItem(item)
+
+              def toggle(self):
+                  if self.timer.isActive():
+                      return self.stop()
+                  self.start = time.monotonic()
+                  self.length = self.minutes.value() * 60
+                  self.lock(True)
+                  self.timer.start(500)
+
+              def lock(self, on):
+                  self.subject.setEnabled(not on)
+                  self.minutes.setEnabled(not on)
+                  self.button.setText("Stop and save" if on else "Start")
+
+              def tick(self):
+                  left = max(0, self.length - int(time.monotonic() - self.start))
+                  self.clock.setText(f"{left // 60:02}:{left % 60:02}")
+                  if left == 0:
+                      self.stop()
+                      QMessageBox.information(self, "Study Center", "Session done. Take a break!")
+
+              def stop(self):
+                  if not self.timer.isActive():
+                      return
+                  self.timer.stop()
+                  done = min(self.length, int(time.monotonic() - self.start))
+                  db.execute("INSERT INTO sessions VALUES (?, ?, ?)", (time.strftime("%Y-%m-%d"), self.subject.currentText(), done))
+                  db.commit()
+                  self.lock(False)
+                  self.report()
+
+              def report(self):
+                  rows = db.execute("SELECT subject, SUM(seconds) FROM sessions WHERE day = ? GROUP BY subject", (time.strftime("%Y-%m-%d"),))
+                  lines = [f"{s}: {t // 60} min" for s, t in rows]
+                  self.total.setText("Today\n" + "\n".join(lines))
+                  today = db.execute("SELECT COALESCE(SUM(seconds), 0) FROM sessions WHERE day = ?", (time.strftime("%Y-%m-%d"),)).fetchone()[0] // 60
+                  self.bar.setRange(0, self.goal.value())
+                  self.bar.setValue(min(today, self.goal.value()))
+                  days = db.execute("SELECT day, SUM(seconds) FROM sessions GROUP BY day ORDER BY day DESC LIMIT 7")
+                  self.history.setText("\n".join(f"{d}: {n // 60} min" for d, n in days))
+
+              def closeEvent(self, event):
+                  self.stop()
+
+          app = QApplication(sys.argv)
+          window = App()
+          window.show()
+          sys.exit(app.exec())
+          EOF
+          cat > config/includes.chroot/usr/share/applications/central-estudos.desktop <<"EOF"
+          [Desktop Entry]
+          Type=Application
+          Name=Study Center
+          Exec=/usr/local/bin/central-estudos
+          Icon=accessories-clock
+          Categories=Education;
+          EOF
+          cat > config/includes.chroot/usr/local/share/foco/policies.json <<"EOF"
+          {
+            "policies": {
+              "WebsiteFilter": {
+                "Block": ["*://*.youtube.com/*", "*://*.instagram.com/*", "*://*.tiktok.com/*", "*://*.facebook.com/*", "*://*.x.com/*", "*://*.twitch.tv/*"]
+              },
+              "DNSOverHTTPS": {"Enabled": false, "Locked": true},
+              "DisablePrivateBrowsing": true,
+              "BlockAboutConfig": true
+            }
+          }
+          EOF
+          cat > config/includes.chroot/usr/local/share/foco/study.json <<"EOF"
+          {
+            "policies": {
+              "WebsiteFilter": {
+                "Block": ["<all_urls>"],
+                "Exceptions": ["*://*.wikipedia.org/*", "*://*.khanacademy.org/*", "*://*.gov.br/*", "*://*.python.org/*", "*://*.debian.org/*", "*://*.cambridge.org/*"]
+              },
+              "DNSOverHTTPS": {"Enabled": false, "Locked": true},
+              "DisablePrivateBrowsing": true,
+              "BlockAboutConfig": true
+            }
+          }
+          EOF
+          cat > config/includes.chroot/usr/local/sbin/foco <<"EOF"
+          #!/bin/sh
+          set -e
+          dir=/usr/local/share/foco
+          target=/etc/firefox-esr/policies/policies.json
+          apply() {
+            mkdir -p "$(dirname "$target")"
+            case "$1" in
+              focus) cp $dir/policies.json "$target" ;;
+              study) cp $dir/study.json "$target" ;;
+              free) rm -f "$target" ;;
+              *) echo "usage: sudo foco focus|study|free|auto"; exit 1 ;;
+            esac
+          }
+          if [ "$1" = auto ]; then
+            now=$(date +%H:%M)
+            mode=$(awk -v n="$now" "/^[0-9]/ && n >= \$1 && n < \$2 {print \$3; exit}" /etc/foco-schedule)
+            if grep -q "^[0-9]" /etc/foco-schedule; then apply "${mode:-free}"; fi
+          else
+            apply "$1"
+            echo "Mode: $1. Restart Firefox."
+          fi
+          EOF
+          chmod +x config/includes.chroot/usr/local/bin/central-estudos config/includes.chroot/usr/local/sbin/foco
+            mkdir -p config/includes.chroot/etc/systemd/system config/includes.chroot/etc/xdg/autostart config/includes.chroot/usr/share/wallpapers
+          cat > config/includes.chroot/etc/foco-schedule <<"EOF"
+          # start end mode (remove the # to enable)
+          # 08:00 12:00 focus
+          # 14:00 17:00 study
+          EOF
+          cat > config/includes.chroot/etc/systemd/system/foco.service <<"EOF"
+          [Service]
+          Type=oneshot
+          ExecStart=/usr/local/sbin/foco auto
+          EOF
+          cat > config/includes.chroot/etc/systemd/system/foco.timer <<"EOF"
+          [Timer]
+          OnBootSec=10
+          OnCalendar=minutely
+          [Install]
+          WantedBy=timers.target
+          EOF
+          cat > config/includes.chroot/usr/share/wallpapers/lumen.svg <<"EOF"
+          <svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080">
+          <rect width="1920" height="1080" fill="#101828"/>
+          <circle cx="960" cy="470" r="90" fill="#f5b942"/>
+          <text x="960" y="660" font-family="sans-serif" font-size="72" fill="#f2f4f7" text-anchor="middle">Lumen OS</text>
+          </svg>
+          EOF
+          cat > config/includes.chroot/etc/xdg/autostart/lumen-wallpaper.desktop <<"EOF"
+          [Desktop Entry]
+          Type=Application
+          Name=Lumen wallpaper
+          Exec=sh -c "test -f ~/.config/lumen-wallpaper || { sleep 5; plasma-apply-wallpaperimage /usr/share/wallpapers/lumen.svg && touch ~/.config/lumen-wallpaper; }"
+          EOF
+          cat > config/hooks/normal/0200-lumen.hook.chroot <<"EOF"
+          #!/bin/sh
+          set -e
+          sed -i "s/^PRETTY_NAME=.*/PRETTY_NAME=\"Lumen OS\"/" /usr/lib/os-release
+          systemctl enable foco.timer
+          EOF
+          chmod +x config/hooks/normal/0200-lumen.hook.chroot
+          lb build
             cp ./*.iso /saida/
           '
 
