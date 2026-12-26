@@ -19,7 +19,34 @@ jobs:
             cd /tmp/iso
             lb config --distribution trixie --architectures amd64 --archive-areas "main contrib non-free-firmware" --binary-images iso-hybrid --bootappend-live "boot=live components locales=en_US.UTF-8 keyboard-layouts=br timezone=America/Sao_Paulo"
             mkdir -p config/package-lists
-            echo "kde-plasma-desktop sddm plasma-nm locales" > config/package-lists/desktop.list.chroot
+            echo "kde-plasma-desktop sddm plasma-nm locales nftables" > config/package-lists/desktop.list.chroot
+          mkdir -p config/includes.chroot/etc config/hooks/normal
+          cat > config/includes.chroot/etc/nftables.conf <<"EOF"
+          #!/usr/sbin/nft -f
+          flush ruleset
+
+          table inet filter {
+            chain input {
+              type filter hook input priority filter; policy drop;
+              iif "lo" accept
+              ct state established,related accept
+              meta l4proto { icmp, ipv6-icmp } accept
+              udp dport 546 accept
+            }
+            chain forward {
+              type filter hook forward priority filter; policy drop;
+            }
+            chain output {
+              type filter hook output priority filter; policy accept;
+            }
+          }
+          EOF
+          cat > config/hooks/normal/0100-firewall.hook.chroot <<"EOF"
+          #!/bin/sh
+          set -e
+          systemctl enable nftables.service
+          EOF
+          chmod +x config/hooks/normal/0100-firewall.hook.chroot
             lb build
             cp ./*.iso /saida/
           '
