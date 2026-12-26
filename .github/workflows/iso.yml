@@ -198,73 +198,27 @@ jobs:
           Icon=accessories-clock
           Categories=Education;
           EOF
-          cat > config/includes.chroot/usr/local/share/foco/policies.json <<"EOF"
-          {
-            "policies": {
-              "WebsiteFilter": {
-                "Block": ["*://*.youtube.com/*", "*://*.instagram.com/*", "*://*.tiktok.com/*", "*://*.facebook.com/*", "*://*.x.com/*", "*://*.twitch.tv/*"]
-              },
-              "DNSOverHTTPS": {"Enabled": false, "Locked": true},
-              "DisablePrivateBrowsing": true,
-              "BlockAboutConfig": true
-            }
-          }
-          EOF
-          cat > config/includes.chroot/usr/local/share/foco/study.json <<"EOF"
+          mkdir -p config/includes.chroot/etc/firefox/policies
+          cat > config/includes.chroot/etc/firefox/policies/policies.json <<"EOF"
           {
             "policies": {
               "WebsiteFilter": {
                 "Block": ["<all_urls>"],
-                "Exceptions": ["*://*.wikipedia.org/*", "*://*.khanacademy.org/*", "*://*.gov.br/*", "*://*.python.org/*", "*://*.debian.org/*", "*://*.cambridge.org/*"]
+                "Exceptions": [
+                  "*://*.wikipedia.org/*", "*://*.wikimedia.org/*", "*://*.khanacademy.org/*",
+                  "*://*.gov.br/*", "*://*.usp.br/*", "*://*.unicamp.br/*",
+                  "*://*.python.org/*", "*://*.debian.org/*", "*://*.cambridge.org/*"
+                ]
               },
               "DNSOverHTTPS": {"Enabled": false, "Locked": true},
               "DisablePrivateBrowsing": true,
-              "BlockAboutConfig": true
+              "BlockAboutConfig": true,
+              "ExtensionSettings": {"*": {"installation_mode": "blocked"}}
             }
           }
           EOF
-          cat > config/includes.chroot/usr/local/sbin/foco <<"EOF"
-          #!/bin/sh
-          set -e
-          dir=/usr/local/share/foco
-          target=/etc/firefox-esr/policies/policies.json
-          apply() {
-            mkdir -p "$(dirname "$target")"
-            case "$1" in
-              focus) cp $dir/policies.json "$target" ;;
-              study) cp $dir/study.json "$target" ;;
-              free) rm -f "$target" ;;
-              *) echo "usage: sudo foco focus|study|free|auto"; exit 1 ;;
-            esac
-          }
-          if [ "$1" = auto ]; then
-            now=$(date +%H:%M)
-            mode=$(awk -v n="$now" "/^[0-9]/ && n >= \$1 && n < \$2 {print \$3; exit}" /etc/foco-schedule)
-            if grep -q "^[0-9]" /etc/foco-schedule; then apply "${mode:-free}"; fi
-          else
-            apply "$1"
-            echo "Mode: $1. Restart Firefox."
-          fi
-          EOF
-          chmod +x config/includes.chroot/usr/local/bin/central-estudos config/includes.chroot/usr/local/sbin/foco
+          chmod +x config/includes.chroot/usr/local/bin/central-estudos
             mkdir -p config/includes.chroot/etc/systemd/system config/includes.chroot/etc/xdg/autostart config/includes.chroot/usr/share/wallpapers
-          cat > config/includes.chroot/etc/foco-schedule <<"EOF"
-          # start end mode (remove the # to enable)
-          # 08:00 12:00 focus
-          # 14:00 17:00 study
-          EOF
-          cat > config/includes.chroot/etc/systemd/system/foco.service <<"EOF"
-          [Service]
-          Type=oneshot
-          ExecStart=/usr/local/sbin/foco auto
-          EOF
-          cat > config/includes.chroot/etc/systemd/system/foco.timer <<"EOF"
-          [Timer]
-          OnBootSec=10
-          OnCalendar=minutely
-          [Install]
-          WantedBy=timers.target
-          EOF
           cat > config/includes.chroot/usr/share/wallpapers/lumen.svg <<"EOF"
           <svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080">
           <rect width="1920" height="1080" fill="#101828"/>
@@ -282,7 +236,7 @@ jobs:
           #!/bin/sh
           set -e
           sed -i "s/^PRETTY_NAME=.*/PRETTY_NAME=\"Lumen OS\"/" /usr/lib/os-release
-          systemctl enable foco.timer
+          apt-get purge -y konqueror
           EOF
           chmod +x config/hooks/normal/0200-lumen.hook.chroot
           lb build
