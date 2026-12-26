@@ -230,7 +230,7 @@ jobs:
                 "Exceptions": [
                   "*://*.wikipedia.org/*", "*://*.wikimedia.org/*", "*://*.khanacademy.org/*",
                   "*://*.gov.br/*", "*://*.usp.br/*", "*://*.unicamp.br/*",
-                  "*://*.python.org/*", "*://*.debian.org/*", "*://*.cambridge.org/*"
+                  "*://*.python.org/*", "*://*.debian.org/*", "*://*.cambridge.org/*", "*://*.tecconcursos.com.br/*"
                 ]
               },
               "DNSOverHTTPS": {"Enabled": false, "Locked": true},
@@ -296,6 +296,7 @@ jobs:
           cat > config/includes.chroot/etc/systemd/system/lumen-noexec-home.service <<"EOF"
           [Unit]
           Description=Block programs from running inside /home
+          ConditionKernelCommandLine=!boot=live
           After=local-fs.target
           Before=display-manager.service
           [Service]
@@ -342,6 +343,19 @@ jobs:
           Allowed sites: /etc/firefox/policies/policies.json (administrator only)
           Recovery: boot the Live USB to copy your files before reinstalling.
           EOF
+          cat > config/hooks/normal/0250-nvidia.hook.chroot <<"EOF"
+          #!/bin/sh
+          set -e
+          export DEBIAN_FRONTEND=noninteractive
+          curl -fL -o /tmp/cuda-keyring.deb https://developer.download.nvidia.com/compute/cuda/repos/debian13/x86_64/cuda-keyring_1.1-1_all.deb
+          apt-get install -y /tmp/cuda-keyring.deb
+          rm /tmp/cuda-keyring.deb
+          apt-get update
+          apt-get install -y linux-headers-amd64
+          apt-get install -y nvidia-open
+          dkms status | grep -q "nvidia.*installed"
+          EOF
+          chmod +x config/hooks/normal/0250-nvidia.hook.chroot
           lb build
             cp ./*.iso /saida/
           '
