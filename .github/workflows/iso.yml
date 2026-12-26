@@ -19,7 +19,7 @@ jobs:
             cd /tmp/iso
             lb config --distribution trixie --architectures amd64 --archive-areas "main contrib non-free-firmware" --binary-images iso-hybrid --bootappend-live "boot=live components locales=en_US.UTF-8 keyboard-layouts=br timezone=America/Sao_Paulo"
             mkdir -p config/package-lists
-            echo "kde-plasma-desktop sddm plasma-nm locales nftables calamares calamares-settings-debian firefox-esr python3-pyside6.qtwidgets okular xournalpp qalculate-qt git gcc" > config/package-lists/desktop.list.chroot
+            echo "kde-plasma-desktop sddm plasma-nm locales nftables calamares calamares-settings-debian firefox-esr python3-pyside6.qtwidgets okular xournalpp qalculate-qt git gcc libreoffice libreoffice-kf6 vlc curl ca-certificates python3-venv libxcb-cursor0 xz-utils" > config/package-lists/desktop.list.chroot
           mkdir -p config/includes.chroot/etc config/hooks/normal
           cat > config/includes.chroot/etc/nftables.conf <<"EOF"
           #!/usr/sbin/nft -f
@@ -236,9 +236,36 @@ jobs:
           #!/bin/sh
           set -e
           sed -i "s/^PRETTY_NAME=.*/PRETTY_NAME=\"Lumen OS\"/" /usr/lib/os-release
-          apt-get purge -y konqueror
+          apt-get purge -y konqueror plasma-discover packagekit
           EOF
           chmod +x config/hooks/normal/0200-lumen.hook.chroot
+          cat > config/hooks/normal/0300-apps.hook.chroot <<"EOF"
+          #!/bin/sh
+          set -e
+          curl -fL -o /tmp/obsidian.deb https://github.com/obsidianmd/obsidian-releases/releases/download/v1.16.2/obsidian_1.16.2_amd64.deb
+          apt-get install -y /tmp/obsidian.deb
+          rm /tmp/obsidian.deb
+          curl -fL -o /tmp/telegram.tar.xz https://telegram.org/dl/desktop/linux
+          tar -xJf /tmp/telegram.tar.xz -C /opt
+          rm /tmp/telegram.tar.xz
+          cat > /usr/share/applications/telegram.desktop <<"END"
+          [Desktop Entry]
+          Type=Application
+          Name=Telegram
+          Exec=/opt/Telegram/Telegram -- %u
+          Categories=Network;
+          END
+          python3 -m venv /opt/anki
+          /opt/anki/bin/pip install --no-cache-dir aqt==26.11
+          cat > /usr/share/applications/anki.desktop <<"END"
+          [Desktop Entry]
+          Type=Application
+          Name=Anki
+          Exec=/opt/anki/bin/anki %f
+          Categories=Education;
+          END
+          EOF
+          chmod +x config/hooks/normal/0300-apps.hook.chroot
           lb build
             cp ./*.iso /saida/
           '
