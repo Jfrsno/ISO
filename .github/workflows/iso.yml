@@ -19,7 +19,7 @@ jobs:
             cd /tmp/iso
             lb config --distribution trixie --architectures amd64 --archive-areas "main contrib non-free-firmware" --binary-images iso-hybrid --bootappend-live "boot=live components locales=en_US.UTF-8 keyboard-layouts=br timezone=America/Sao_Paulo"
             mkdir -p config/package-lists
-            echo "kde-plasma-desktop sddm plasma-nm locales nftables calamares calamares-settings-debian firefox-esr python3-pyside6.qtwidgets okular xournalpp qalculate-qt git gcc libreoffice libreoffice-kf6 vlc curl ca-certificates python3-venv libxcb-cursor0 xz-utils python3 python3-pip" > config/package-lists/desktop.list.chroot
+            echo "kde-plasma-desktop sddm plasma-nm locales nftables calamares calamares-settings-debian firefox-esr python3-pyside6.qtwidgets okular xournalpp qalculate-qt git gcc libreoffice libreoffice-kf6 vlc curl ca-certificates python3-venv libxcb-cursor0 xz-utils python3 python3-pip unattended-upgrades" > config/package-lists/desktop.list.chroot
           mkdir -p config/includes.chroot/etc config/hooks/normal
           cat > config/includes.chroot/etc/nftables.conf <<"EOF"
           #!/usr/sbin/nft -f
@@ -72,7 +72,7 @@ jobs:
                   self.resize(360, 360)
                   self.subject = QComboBox()
                   self.subject.setEditable(True)
-                  self.subject.addItems(["Math", "Natural Sciences", "Humanities", "Languages", "Essay", "English", "Programming"])
+                  self.subject.addItems(["ENEM", "Math", "Natural Sciences", "Humanities", "Languages", "Essay", "English", "Programming"])
                   self.minutes = QSpinBox()
                   self.minutes.setRange(1, 120)
                   self.minutes.setValue(25)
@@ -108,6 +108,17 @@ jobs:
                   box.addWidget(self.bar)
                   self.entry.returnPressed.connect(self.add_task)
                   self.tasks.itemDoubleClicked.connect(self.done_task)
+                  self.plan = QTableWidget(7, 1)
+                  self.plan.setVerticalHeaderLabels(["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"])
+                  self.plan.setHorizontalHeaderLabels(["What to study"])
+                  self.plan.horizontalHeader().setStretchLastSection(True)
+                  db.execute("CREATE TABLE IF NOT EXISTS plan (day INTEGER PRIMARY KEY, text TEXT)")
+                  for day, text in db.execute("SELECT day, text FROM plan"):
+                      self.plan.setItem(day, 0, QTableWidgetItem(text))
+                  self.plan.itemChanged.connect(self.save_plan)
+                  tabs.addTab(self.plan, "Week plan")
+                  self.summary = QPlainTextEdit(readOnly=True)
+                  tabs.addTab(self.summary, "Reports")
                   self.load_tasks()
                   for w in (self.subject, self.minutes, self.clock, self.button, self.total):
                       box.addWidget(w)
@@ -142,6 +153,9 @@ jobs:
                       item.setData(Qt.UserRole, rowid)
                       self.tasks.addItem(item)
 
+              def save_plan(self, item):
+                  db.execute("INSERT OR REPLACE INTO plan VALUES (?, ?)", (item.row(), item.text()))
+                  db.commit()
               def toggle(self):
                   if self.timer.isActive():
                       return self.stop()
@@ -182,6 +196,15 @@ jobs:
                   days = db.execute("SELECT day, SUM(seconds) FROM sessions GROUP BY day ORDER BY day DESC LIMIT 7")
                   self.history.setText("\n".join(f"{d}: {n // 60} min" for d, n in days))
 
+                  out = []
+                  for title, days in (("Last 7 days", 6), ("Last 30 days", 29)):
+                      since = time.strftime("%Y-%m-%d", time.localtime(time.time() - days * 86400))
+                      rows = db.execute("SELECT subject, SUM(seconds) FROM sessions WHERE day >= ? GROUP BY subject ORDER BY 2 DESC", (since,)).fetchall()
+                      out.append(title)
+                      top = max((n for _, n in rows), default=0) or 1
+                      out += [f"{name}: {n // 60} min " + "#" * round(20 * n / top) for name, n in rows]
+                      out.append("")
+                  self.summary.setPlainText("\n".join(out))
               def closeEvent(self, event):
                   self.stop()
 
@@ -195,7 +218,7 @@ jobs:
           Type=Application
           Name=Study Center
           Exec=/usr/local/bin/central-estudos
-          Icon=accessories-clock
+          Icon=lumen
           Categories=Education;
           EOF
           mkdir -p config/includes.chroot/etc/firefox/policies
@@ -269,6 +292,56 @@ jobs:
           END
           EOF
           chmod +x config/hooks/normal/0300-apps.hook.chroot
+          mkdir -p config/includes.chroot/etc/systemd/system
+          cat > config/includes.chroot/etc/systemd/system/lumen-noexec-home.service <<"EOF"
+          [Unit]
+          Description=Block programs from running inside /home
+          After=local-fs.target
+          Before=display-manager.service
+          [Service]
+          Type=oneshot
+          ExecStart=/usr/bin/mount --bind /home /home
+          ExecStart=/usr/bin/mount -o remount,bind,noexec,nosuid,nodev /home
+          [Install]
+          WantedBy=multi-user.target
+          EOF
+          cat > config/hooks/normal/0400-noexec.hook.chroot <<"EOF"
+          #!/bin/sh
+          set -e
+          systemctl enable lumen-noexec-home.service
+          EOF
+          chmod +x config/hooks/normal/0400-noexec.hook.chroot
+          mkdir -p config/includes.chroot/etc/apt/apt.conf.d config/includes.chroot/usr/share/icons/hicolor/scalable/apps config/includes.chroot/usr/share/doc/lumen
+          cat > config/includes.chroot/etc/apt/apt.conf.d/20auto-upgrades <<"EOF"
+          APT::Periodic::Update-Package-Lists "1";
+          APT::Periodic::Unattended-Upgrade "1";
+          EOF
+          cat > config/includes.chroot/usr/share/icons/hicolor/scalable/apps/lumen.svg <<"EOF"
+          <svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" rx="14" fill="#101828"/><circle cx="32" cy="32" r="16" fill="#f5b942"/></svg>
+          EOF
+          cat > config/includes.chroot/usr/local/bin/lumen-backup <<"EOF"
+          #!/bin/sh
+          set -e
+          cd "$HOME"
+          mkdir -p Backups
+          file="Backups/lumen-$(date +%F-%H%M).tar.gz"
+          list=""
+          for d in Documents .local/share/central-estudos .local/share/Anki2; do
+            if [ -e "$d" ]; then list="$list $d"; fi
+          done
+          tar -czf "$file" $list
+          echo "Backup saved: $HOME/$file"
+          EOF
+          chmod +x config/includes.chroot/usr/local/bin/lumen-backup
+          cat > config/includes.chroot/usr/share/doc/lumen/README.txt <<"EOF"
+          Lumen OS
+          Study account: sudo adduser study
+          Update: sudo apt update && sudo apt upgrade
+          Backup: run lumen-backup, then copy the Backups folder to an external drive.
+          Restore: tar -xzf FILE.tar.gz -C ~
+          Allowed sites: /etc/firefox/policies/policies.json (administrator only)
+          Recovery: boot the Live USB to copy your files before reinstalling.
+          EOF
           lb build
             cp ./*.iso /saida/
           '
